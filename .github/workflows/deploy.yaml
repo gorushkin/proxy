@@ -5,19 +5,24 @@ on:
     branches:
       - master
   workflow_dispatch:
+
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/${{ vars.APP_NAME }}:latest
-  SSH: ${{vars.SSH_USER}}@${{vars.SSH_HOST}}
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/${{ vars.APP_NAME }}:${{ github.sha }}
+  SSH: ${{ vars.SSH_USER }}@${{ vars.SSH_HOST }}
 
 jobs:
   update-container:
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      packages: write
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -31,16 +36,17 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/${{ vars.APP_NAME }}:latest
-            ghcr.io/${{ github.repository_owner }}/${{ vars.APP_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}
 
   deploy:
     runs-on: ubuntu-latest
     needs: update-container
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
+    permissions:
+      contents: read
+      packages: read
 
+    steps:
       - name: Set up SSH
         uses: webfactory/ssh-agent@v0.5.1
         with:
@@ -50,30 +56,33 @@ jobs:
         run: |
           ssh-keyscan -H ${{ vars.SSH_HOST }} >> ~/.ssh/known_hosts
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull image from GHCR
-        run: docker pull $IMAGE_NAME
-
-      - name: Debug
+      - name: Log in to GHCR on VPS
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Deploying to $SSH"
-          echo "Checking running containers..."
-          echo 'docker ps -a'
-          echo "Image name: $IMAGE_NAME"
+          printf '%s' "$GHCR_TOKEN" | ssh "$SSH" \
+            "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+
+      - name: Pull image on VPS
+        run: |
+          ssh "$SSH" "docker pull '$IMAGE_NAME'"
 
       - name: Deploy to remote server
         run: |
-          echo "Deploying to $SSH"
-          echo "Checking running containers..."
-          echo 'docker ps -a'
-          ssh $SSH 'docker stop ${{vars.APP_NAME}} && docker rm ${{vars.APP_NAME}}  || true'
-          echo "Checking network..."
-          ssh $SSH 'docker network inspect ${{vars.APP_NETWORK}} >/dev/null 2>&1 || docker network create ${{vars.APP_NETWORK}}'
-          echo "Starting container..."
-          ssh $SSH 'cd ${{vars.WORK_DIR}} && docker run --pull always -d --restart unless-stopped --name ${{vars.APP_NAME}} --network ${{vars.APP_NETWORK}}  -p ${{vars.APP_PORT}}:80 ghcr.io/${{ github.repository_owner }}/${{ vars.APP_NAME }}:latest'
+          ssh "$SSH" "
+            set -e
+
+            docker network inspect '${{ vars.APP_NETWORK }}' \
+              >/dev/null 2>&1 || \
+              docker network create '${{ vars.APP_NETWORK }}'
+
+            docker rm -f '${{ vars.APP_NAME }}' 2>/dev/null || true
+
+            docker run \
+              -d \
+              --restart unless-stopped \
+              --name '${{ vars.APP_NAME }}' \
+              --network '${{ vars.APP_NETWORK }}' \
+              -p '${{ vars.APP_PORT }}:80' \
+              '$IMAGE_NAME'
+          "
