@@ -8,7 +8,8 @@ stop:
 
 create:
 	docker rm -f ${CONTAINER_NAME} 2>/dev/null || true
-	docker run -d -p ${PORT}:80 --name ${CONTAINER_NAME} --network ${NETWORK_NAME} ${IMAGE_NAME}
+	mkdir -p .acme-webroot
+	docker run -d -p ${PORT}:80 -v "$(CURDIR)/.acme-webroot:/var/www/certbot:ro" --name ${CONTAINER_NAME} --network ${NETWORK_NAME} ${IMAGE_NAME}
 
 remove:
 	docker rm -f ${CONTAINER_NAME}

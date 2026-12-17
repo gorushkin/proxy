@@ -84,5 +84,8 @@ jobs:
               --name '${{ vars.APP_NAME }}' \
               --network '${{ vars.APP_NETWORK }}' \
               -p '${{ vars.APP_PORT }}:80' \
+              -p '443:443' \
+              -v '/var/lib/proxy/acme:/var/www/certbot:ro' \
+              -v '/etc/letsencrypt:/etc/letsencrypt:ro' \
               '$IMAGE_NAME'
           "
